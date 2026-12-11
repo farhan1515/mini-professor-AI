@@ -22,8 +22,8 @@ class Settings(BaseSettings):
         elif url.startswith("postgresql://") and "+asyncpg" not in url:
             url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
         # asyncpg doesn't understand sslmode — we handle SSL via connect_args
-        url = url.replace("?sslmode=require", "").replace("&sslmode=require", "")
-        return url
+        # asyncpg rejects libpq query params (sslmode, channel_binding); SSL is set in connect_args
+        return url.split("?", 1)[0]
 
     class Config:
         env_file = ".env"

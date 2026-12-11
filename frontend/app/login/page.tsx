@@ -144,7 +144,7 @@ export default function LoginPage() {
                                 <path d="M1 11h2" strokeWidth={2} />
                                 <path d="M21 11h2" strokeWidth={2} />
                                 {/* Cute Big Eyes */}
-                                <circle cx="8" cy="12" r="1.5" fill="#005596" stroke="none" />
+                                <circle cx="8" cy="12" r="1.5" fill="#272e33ff" stroke="none" />
                                 <circle cx="16" cy="12" r="1.5" fill="#005596" stroke="none" />
                                 {/* Cheeks */}
                                 <circle cx="5" cy="14" r="1" fill="#FFCE00" stroke="none" opacity="0.6" />
