@@ -4,13 +4,13 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.core.database import get_db
-from app.core.auth import require_professor, get_current_user
+from app.core.auth import require_professor, get_current_user, get_course_for
 from app.models.professor_persona import ProfessorPersona
-from app.models.course import Course
 from app.services.voice.elevenlabs_service import clone_voice, text_to_speech
 import uuid
 
 router = APIRouter(prefix="/voice", tags=["voice"])
+MAX_AUDIO_BYTES = 10 * 1024 * 1024
 
 
 @router.post("/{course_id}/clone")
@@ -22,16 +22,12 @@ async def upload_voice_sample(
 ):
     """Professor uploads voice sample → creates ElevenLabs voice clone."""
 
-    # Get course info
-    course_result = await db.execute(
-        select(Course).where(Course.id == uuid.UUID(course_id))
-    )
-    course = course_result.scalar_one_or_none()
-    if not course:
-        raise HTTPException(404, "Course not found")
+    course = await get_course_for(course_id, user, db, owner=True)
 
     # Read audio bytes
-    audio_bytes = await file.read()
+    audio_bytes = await file.read(MAX_AUDIO_BYTES + 1)
+    if len(audio_bytes) > MAX_AUDIO_BYTES:
+        raise HTTPException(413, "Audio sample too large (max 10 MB)")
     if len(audio_bytes) < 10000:
         raise HTTPException(400, "Audio sample too short. Please record at least 30 seconds.")
 
@@ -77,6 +73,8 @@ async def speak(
     """Convert AI response text to professor's voice audio.
     Uses conversational rewriting to make the voice sound natural."""
 
+    course = await get_course_for(request.course_id, user, db)
+
     persona_result = await db.execute(
         select(ProfessorPersona).where(
             ProfessorPersona.course_id == uuid.UUID(request.course_id)
@@ -87,17 +85,10 @@ async def speak(
     if not persona or not persona.voice_id:
         raise HTTPException(400, "Professor hasn't set up voice yet")
 
-    # Get professor name for conversational rewriting
-    course_result = await db.execute(
-        select(Course).where(Course.id == uuid.UUID(request.course_id))
-    )
-    course = course_result.scalar_one_or_none()
-    professor_name = course.professor_name if course else "Professor"
-
     audio_bytes = await text_to_speech(
         text=request.text,
         voice_id=persona.voice_id,
-        professor_name=professor_name
+        professor_name=course.professor_name
     )
 
     return Response(
@@ -110,9 +101,11 @@ async def speak(
 @router.get("/{course_id}/status")
 async def voice_status(
     course_id: str,
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    user=Depends(get_current_user)
 ):
     """Check if a course has voice cloning set up."""
+    await get_course_for(course_id, user, db)
     persona_result = await db.execute(
         select(ProfessorPersona).where(
             ProfessorPersona.course_id == uuid.UUID(course_id)
@@ -138,6 +131,8 @@ async def remove_voice(
 ):
     """Remove voice clone."""
     from app.services.voice.elevenlabs_service import delete_voice
+
+    await get_course_for(course_id, user, db, owner=True)
 
     persona_result = await db.execute(
         select(ProfessorPersona).where(

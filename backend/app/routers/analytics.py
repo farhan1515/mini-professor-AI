@@ -1,11 +1,8 @@
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
 from app.core.database import get_db
-from app.core.auth import require_professor
-from app.models.course import Course
+from app.core.auth import require_professor, get_course_for
 from app.services.analytics import get_course_analytics
-import uuid
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
@@ -16,12 +13,7 @@ async def course_analytics(
     user=Depends(require_professor)
 ):
     """Get full analytics for a course."""
-    result = await db.execute(
-        select(Course).where(Course.id == uuid.UUID(course_id))
-    )
-    course = result.scalar_one_or_none()
-    if not course:
-        raise HTTPException(404, "Course not found")
+    await get_course_for(course_id, user, db, owner=True)
 
     try:
         data = await get_course_analytics(course_id, db)

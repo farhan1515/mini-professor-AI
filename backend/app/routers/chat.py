@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException, Depends
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from typing import Literal
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.core.database import get_db
@@ -9,34 +10,34 @@ from app.models.professor_persona import ProfessorPersona
 from app.services.rag.retriever import retrieve_context, generate_answer_stream
 import json, uuid
 from app.models.chat_message import ChatMessage as DBChatMessage
-from app.core.auth import get_current_user
+from app.core.auth import get_current_user, get_course_for
 import json as json_lib
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
 class ChatMessage(BaseModel):
-    role: str
-    content: str
+    role: Literal["user", "assistant"]  # no client-supplied "system" messages
+    content: str = Field(max_length=20000)
 
 class ChatRequest(BaseModel):
     course_id: str
-    question: str
+    question: str = Field(max_length=4000)
     history: list[ChatMessage] = []
 
 class QuizRequest(BaseModel):
     course_id: str
-    num_questions: int = 5
+    num_questions: int = Field(5, ge=1, le=20)
 
 class FlashcardRequest(BaseModel):
     course_id: str
-    num_cards: int = 6
+    num_cards: int = Field(6, ge=1, le=20)
 
 class SummaryRequest(BaseModel):
     course_id: str
 
 class AssignmentRequest(BaseModel):
     course_id: str
-    assignment_text: str
+    assignment_text: str = Field(max_length=20000)
 
 async def get_course_and_persona(course_id: str, db: AsyncSession):
     course_result = await db.execute(select(Course).where(Course.id == uuid.UUID(course_id)))
@@ -64,6 +65,7 @@ async def get_course_and_persona(course_id: str, db: AsyncSession):
 
 @router.post("/")
 async def chat(request: ChatRequest, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    await get_course_for(request.course_id, user, db)
     course, persona = await get_course_and_persona(request.course_id, db)
 
     # Save user message immediately
@@ -140,7 +142,8 @@ async def _llm_call(prompt: str, system: str = "Return ONLY valid JSON, no markd
 
 
 @router.post("/quiz")
-async def generate_quiz(request: QuizRequest, db: AsyncSession = Depends(get_db)):
+async def generate_quiz(request: QuizRequest, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    await get_course_for(request.course_id, user, db)
     course, persona = await get_course_and_persona(request.course_id, db)
     chunks = await retrieve_context("key concepts definitions important topics", course.qdrant_collection, request.course_id, top_k=8)
     if not chunks:
@@ -154,7 +157,8 @@ Material: {context}""")
 
 
 @router.post("/flashcards")
-async def generate_flashcards(request: FlashcardRequest, db: AsyncSession = Depends(get_db)):
+async def generate_flashcards(request: FlashcardRequest, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    await get_course_for(request.course_id, user, db)
     course, persona = await get_course_and_persona(request.course_id, db)
     chunks = await retrieve_context("definitions concepts terms explain", course.qdrant_collection, request.course_id, top_k=10)
     if not chunks:
@@ -167,25 +171,22 @@ Material: {context}""")
 
 
 @router.post("/summarize")
-async def summarize(request: SummaryRequest, db: AsyncSession = Depends(get_db)):
-    try:
-        course, persona = await get_course_and_persona(request.course_id, db)
-        chunks = await retrieve_context("main topics overview summary key concepts", course.qdrant_collection, request.course_id, top_k=10)
-        if not chunks:
-            raise HTTPException(400, "No materials uploaded")
-        context = "\n\n".join([c["text"] for c in chunks])
-        result = await _llm_call(f"""Analyze Professor {course.professor_name}'s {course.name} materials.
+async def summarize(request: SummaryRequest, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    await get_course_for(request.course_id, user, db)
+    course, persona = await get_course_and_persona(request.course_id, db)
+    chunks = await retrieve_context("main topics overview summary key concepts", course.qdrant_collection, request.course_id, top_k=10)
+    if not chunks:
+        raise HTTPException(400, "No materials uploaded")
+    context = "\n\n".join([c["text"] for c in chunks])
+    result = await _llm_call(f"""Analyze Professor {course.professor_name}'s {course.name} materials.
 Return JSON: {{"overview":"2-3 sentence summary","key_topics":["topic1","topic2","topic3","topic4","topic5"],"suggested_questions":["q1","q2","q3","q4"]}}
 Materials: {context}""")
-        return {"success": True, "data": json.loads(result)}
-    except Exception as e:
-        import traceback
-        error_msg = traceback.format_exc()
-        return {"success": False, "error": str(e), "trace": error_msg}
+    return {"success": True, "data": json.loads(result)}
 
 
 @router.post("/assignment-help")
-async def assignment_help(request: AssignmentRequest, db: AsyncSession = Depends(get_db)):
+async def assignment_help(request: AssignmentRequest, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    await get_course_for(request.course_id, user, db)
     course, persona = await get_course_and_persona(request.course_id, db)
     chunks = await retrieve_context(request.assignment_text, course.qdrant_collection, request.course_id, top_k=8)
     context = "\n\n".join([c["text"] for c in chunks]) if chunks else "No specific materials found."
@@ -222,29 +223,6 @@ async def get_chat_history(
         }
         for m in messages
     ]}
-
-
-@router.post("/history/{course_id}/save")
-async def save_message(
-    course_id: str,
-    db: AsyncSession = Depends(get_db),
-    user=Depends(get_current_user),
-    role: str = "",
-    content: str = "",
-    sources: list = []
-):
-    """Save a single message to history."""
-    msg = DBChatMessage(
-        id=uuid.uuid4(),
-        course_id=uuid.UUID(course_id),
-        student_id=uuid.UUID(user["user_id"]),
-        role=role,
-        content=content,
-        sources=json_lib.dumps(sources) if sources else None
-    )
-    db.add(msg)
-    await db.commit()
-    return {"success": True}
 
 
 @router.delete("/history/{course_id}")

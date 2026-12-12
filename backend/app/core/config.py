@@ -1,3 +1,4 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings
 
 class Settings(BaseSettings):
@@ -6,7 +7,7 @@ class Settings(BaseSettings):
     qdrant_url: str = ""
     qdrant_api_key: str = ""
     upload_dir: str = "./uploads"
-    secret_key: str = ""
+    secret_key: str = Field(min_length=16)  # JWT signing key; empty or short would allow forged tokens
     elevenlabs_api_key: str = ""
     cloudinary_cloud_name: str = ""
     cloudinary_api_key: str = ""

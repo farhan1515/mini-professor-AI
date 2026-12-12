@@ -4,7 +4,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.core.database import get_db
-from app.core.auth import require_professor, get_current_user
+from app.core.auth import require_professor, get_current_user, get_course_for
 from app.models.course import Course
 from app.models.professor_persona import ProfessorPersona
 from app.models.enrollment import Enrollment
@@ -13,6 +13,7 @@ from app.services.rag.ingestor import ingest_pdf
 from app.core.config import settings
 
 router = APIRouter(prefix="/courses", tags=["courses"])
+MAX_PDF_BYTES = 50 * 1024 * 1024
 
 class CourseCreate(BaseModel):
     name: str
@@ -66,16 +67,21 @@ async def browse_courses(db: AsyncSession = Depends(get_db)):
 
 @router.post("/{course_id}/publish")
 async def publish_course(course_id: str, db: AsyncSession = Depends(get_db), user=Depends(require_professor)):
-    result = await db.execute(select(Course).where(Course.id == uuid.UUID(course_id)))
-    course = result.scalar_one_or_none()
-    if not course:
-        raise HTTPException(404, "Course not found")
+    course = await get_course_for(course_id, user, db, owner=True)
     course.is_published = True
     await db.commit()
     return {"success": True, "data": {"message": "Course published! Students can now enroll."}}
 
 @router.post("/{course_id}/enroll")
 async def enroll(course_id: str, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    cid = uuid.UUID(course_id)
+    published = await db.execute(select(Course.id).where(Course.id == cid, Course.is_published == True))
+    if not published.first():
+        raise HTTPException(404, "Course not found")
+    existing = await db.execute(select(Enrollment.id).where(
+        Enrollment.course_id == cid, Enrollment.student_id == uuid.UUID(user["user_id"])).limit(1))
+    if existing.first():
+        return {"success": True, "data": {"message": "Enrolled successfully!"}}
     enrollment = Enrollment(
         id=uuid.uuid4(), student_id=uuid.UUID(user["user_id"]),
         course_id=uuid.UUID(course_id)
@@ -99,28 +105,31 @@ async def enrolled_courses(db: AsyncSession = Depends(get_db), user=Depends(get_
 
 @router.post("/{course_id}/upload")
 async def upload_document(course_id: str, file: UploadFile = File(...), db: AsyncSession = Depends(get_db), user=Depends(require_professor)):
-    result = await db.execute(select(Course).where(Course.id == uuid.UUID(course_id)))
-    course = result.scalar_one_or_none()
-    if not course:
-        raise HTTPException(404, "Course not found")
+    course = await get_course_for(course_id, user, db, owner=True)
     if not file.filename.endswith(".pdf"):
         raise HTTPException(400, "Only PDF files supported")
 
+    content = await file.read(MAX_PDF_BYTES + 1)
+    if len(content) > MAX_PDF_BYTES:
+        raise HTTPException(413, "PDF too large (max 50 MB)")
+    filename = os.path.basename(file.filename)  # client-controlled: never let it pick a directory
+
     os.makedirs(settings.upload_dir, exist_ok=True)
-    file_path = os.path.join(settings.upload_dir, f"{uuid.uuid4()}_{file.filename}")
+    file_path = os.path.join(settings.upload_dir, f"{uuid.uuid4()}_{filename}")
     with open(file_path, "wb") as f:
-        f.write(await file.read())
+        f.write(content)
 
-    chunk_count = await ingest_pdf(file_path, file.filename, course_id, course.qdrant_collection)
+    chunk_count = await ingest_pdf(file_path, filename, course_id, course.qdrant_collection)
 
-    doc = Document(id=uuid.uuid4(), filename=file.filename, course_id=uuid.UUID(course_id), chunk_count=chunk_count, status="ready")
+    doc = Document(id=uuid.uuid4(), filename=filename, course_id=uuid.UUID(course_id), chunk_count=chunk_count, status="ready")
     db.add(doc)
     await db.commit()
 
-    return {"success": True, "data": {"filename": file.filename, "chunks_created": chunk_count}}
+    return {"success": True, "data": {"filename": filename, "chunks_created": chunk_count}}
 
 @router.get("/{course_id}/documents")
-async def get_documents(course_id: str, db: AsyncSession = Depends(get_db)):
+async def get_documents(course_id: str, db: AsyncSession = Depends(get_db), user=Depends(require_professor)):
+    await get_course_for(course_id, user, db, owner=True)
     result = await db.execute(select(Document).where(Document.course_id == uuid.UUID(course_id)))
     docs = result.scalars().all()
     return {"success": True, "data": [

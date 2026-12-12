@@ -1,8 +1,9 @@
+import os
 from qdrant_client import QdrantClient
 from qdrant_client.models import Filter, FieldCondition, MatchValue
 
-url = "https://70e526ac-7eec-407f-80da-416d8df901f4.europe-west3-0.gcp.cloud.qdrant.io:443"
-api_key = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhY2Nlc3MiOiJtIn0.1ZaFZ0N4KF0XATARooZRHD3rO40i0qtkDXKJbVlnvPY"
+url = os.environ["QDRANT_URL"]
+api_key = os.environ["QDRANT_API_KEY"]
 
 client = QdrantClient(url=url, api_key=api_key)
 

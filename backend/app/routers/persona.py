@@ -3,7 +3,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.core.database import get_db
-from app.core.auth import require_professor
+from app.core.auth import require_professor, get_current_user, get_course_for
 from app.models.professor_persona import ProfessorPersona
 import uuid, json
 
@@ -20,13 +20,22 @@ class PersonaUpdate(BaseModel):
     example_qa: list = []  # [{question, answer}]
 
 @router.get("/{course_id}")
-async def get_persona(course_id: str, db: AsyncSession = Depends(get_db)):
+async def get_persona(course_id: str, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    course = await get_course_for(course_id, user, db)
     result = await db.execute(
         select(ProfessorPersona).where(ProfessorPersona.course_id == uuid.UUID(course_id))
     )
     persona = result.scalar_one_or_none()
     if not persona:
         return {"success": True, "data": None}
+
+    if str(course.professor_id) != user["user_id"]:
+        # Students must not see the professor's private instructions or examples
+        return {"success": True, "data": {
+            "teaching_style": persona.teaching_style,
+            "tone": persona.tone,
+            "greeting_message": persona.greeting_message,
+        }}
 
     return {"success": True, "data": {
         "teaching_style": persona.teaching_style,
@@ -48,6 +57,7 @@ async def save_persona(
     db: AsyncSession = Depends(get_db),
     user=Depends(require_professor)
 ):
+    await get_course_for(course_id, user, db, owner=True)
     result = await db.execute(
         select(ProfessorPersona).where(ProfessorPersona.course_id == uuid.UUID(course_id))
     )
