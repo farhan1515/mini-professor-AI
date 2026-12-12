@@ -45,7 +45,7 @@ async def retrieve_context(query, collection_name, course_id, top_k=5):
     print(f"📊 RAG: {len(results)} raw → {len(chunks)} after filtering (min score: {MIN_RELEVANCE_SCORE})")
     for c in chunks:
         relevance = "HIGH" if c["score"] >= LOW_RELEVANCE_THRESHOLD else "LOW"
-        print(f"   [{relevance}] score={c['score']:.3f} | {c['filename']} p.{c['page']} | {c['text'][:80]}...")
+        print(f"   [{relevance}] score={c['score']:.3f} | {c['filename']} p.{c['page']}")
     
     return chunks
 

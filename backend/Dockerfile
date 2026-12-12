@@ -11,7 +11,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-RUN mkdir -p uploads
+# Run as an unprivileged user; only the uploads folder is writable
+RUN useradd --no-create-home appuser && mkdir -p uploads && chown appuser uploads
+USER appuser
 
 EXPOSE 8000
 

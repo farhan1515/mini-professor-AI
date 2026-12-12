@@ -15,21 +15,5 @@ async def course_analytics(
     """Get full analytics for a course."""
     await get_course_for(course_id, user, db, owner=True)
 
-    try:
-        data = await get_course_analytics(course_id, db)
-    except Exception as e:
-        print(f"⚠️ Analytics error: {e}")
-        # Return empty analytics instead of crashing
-        data = {
-            "stats": {
-                "total_students": 0, "active_students": 0,
-                "total_questions": 0, "total_answers": 0,
-                "total_documents": 0, "engagement_rate": 0
-            },
-            "analysis": {
-                "top_topics": [], "confusion_areas": [],
-                "suggested_additions": [], "sentiment": "neutral"
-            },
-            "recent_questions": []
-        }
+    data = await get_course_analytics(course_id, db)
     return {"success": True, "data": data}

@@ -22,7 +22,7 @@ async def clone_voice(audio_bytes: bytes, professor_name: str, course_name: str)
         if response.status_code != 200:
             raise Exception(f"ElevenLabs error: {response.text}")
         data = response.json()
-        print(f"✅ Voice cloned! Response: {data}")
+        print("✅ Voice cloned")
         voice_id = data.get("voice_id", "")
         voice_name = data.get("name", f"{professor_name} - {course_name}")
         return {"voice_id": voice_id, "voice_name": voice_name}
@@ -69,7 +69,6 @@ Rules:
             temperature=0.8
         )
         conversational = response.choices[0].message.content.strip()
-        print(f"🎤 Conversational TTS: {conversational[:100]}...")
         return conversational
     except Exception as e:
         print(f"⚠️ Conversational conversion failed, using cleaned text: {e}")

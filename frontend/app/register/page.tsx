@@ -25,7 +25,7 @@ export default function RegisterPage() {
             if (data.user.role === "professor") router.push("/professor/courses");
             else router.push("/student/browse");
         } catch {
-            setError("Registration failed. Email may already be in use.");
+            setError("Registration failed. Use a valid email not already registered and a password of 8+ characters.");
         }
         setLoading(false);
     };

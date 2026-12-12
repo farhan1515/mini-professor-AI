@@ -130,23 +130,29 @@ export const streamChat = (
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({ course_id: courseId, question, history }),
-    }).then((res) => {
-        const reader = res.body!.getReader();
+    }).then(async (res) => {
+        if (!res.ok || !res.body) throw new Error(`Chat failed (${res.status})`);
+        const reader = res.body.getReader();
         const decoder = new TextDecoder();
-        const read = () =>
-            reader.read().then(({ done, value }) => {
-                if (done) { onDone(); return; }
-                decoder.decode(value).split("\n").filter((l) => l.startsWith("data: ")).forEach((line) => {
-                    try {
-                        const json = JSON.parse(line.replace("data: ", ""));
-                        if (json.token) onToken(json.token);
-                        if (json.sources) onSources(json.sources);
-                        if (json.done) onDone();
-                    } catch { }
-                });
-                read();
-            });
-        read();
+        let buffer = "";
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            // A network chunk can end mid-line, so keep the unfinished tail for the next one
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split("\n");
+            buffer = lines.pop() ?? "";
+            for (const line of lines) {
+                if (!line.startsWith("data: ")) continue;
+                const json = JSON.parse(line.slice(6));
+                if (json.token) onToken(json.token);
+                if (json.sources) onSources(json.sources);
+            }
+        }
+        onDone();
+    }).catch(() => {
+        onToken("\n\nSomething went wrong. Please sign in again or retry.");
+        onDone();
     });
 };
 

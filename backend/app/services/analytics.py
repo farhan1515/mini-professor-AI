@@ -75,7 +75,11 @@ async def get_course_analytics(course_id: str, db: AsyncSession) -> dict:
     analysis = {"top_topics": [], "confusion_areas": [], "suggested_additions": [], "recent_questions": []}
 
     if question_texts:
-        analysis = await analyze_questions_with_ai(question_texts, course_id)
+        try:
+            analysis = await analyze_questions_with_ai(question_texts, course_id)
+        except Exception as e:
+            # The AI summary is optional: an OpenAI outage must not blank the real counts
+            print(f"⚠️ Question analysis failed: {e}")
 
     return {
         "stats": {

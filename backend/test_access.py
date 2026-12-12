@@ -1,5 +1,6 @@
 """Course access rules. Run: pip install aiosqlite && python test_access.py (from backend/)."""
 import os, uuid, asyncio
+from unittest.mock import patch
 
 os.environ.update(DATABASE_URL="postgresql://u:p@localhost/x", OPENAI_API_KEY="test",
                   SECRET_KEY="test-secret-key-0123456789abcdef", QDRANT_URL="http://127.0.0.1:1")
@@ -9,6 +10,7 @@ from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 from app.main import app
 from app.core.auth import create_token
 from app.core.database import get_db, Base
+from app.routers import chat
 from app.models import User, Course, ProfessorPersona, Enrollment
 
 engine = create_async_engine("sqlite+aiosqlite:///file:access?mode=memory&cache=shared&uri=true")
@@ -44,7 +46,11 @@ async def main():
         await asyncio.to_thread(check)
     await engine.dispose()
 
+async def no_context(**kwargs):
+    return []  # no OpenAI or Qdrant calls in tests
+
 def check():
+    chat.retrieve_context = no_context
     c = TestClient(app)
     cid, draft = str(ids["course"]), str(ids["draft"])
     other, student, outsider, owner = (auth("other_prof", "professor"), auth("student", "student"),
@@ -80,6 +86,20 @@ def check():
     assert c.post(f"/courses/{draft}/enroll", headers=outsider).status_code == 404
     bad = {"course_id": cid, "question": "q", "history": [{"role": "system", "content": "x"}]}
     assert c.post("/chat/", json=bad, headers=student).status_code == 422
-    print("access checks OK")
+
+    # a failing AI summary must not wipe the real counts
+    with patch("app.services.analytics.analyze_questions_with_ai", side_effect=RuntimeError("down")):
+        c.post("/chat/", json={"course_id": cid, "question": "q", "history": []}, headers=student)
+        stats = c.get(f"/analytics/{cid}", headers=owner).json()["data"]["stats"]
+        assert stats["total_students"] == 1 and stats["total_questions"] == 1, stats
+
+    weak = {"name": "n", "email": "new@x.test", "password": "short", "role": "student"}
+    assert c.post("/auth/register", json=weak).status_code == 422
+    assert c.post("/auth/register", json={**weak, "password": "long-enough-1"}).status_code == 200
+    assert c.post("/auth/login", json={"email": "new@x.test", "password": "long-enough-1"}).status_code == 200
+    guess = {"email": "new@x.test", "password": "wrong"}
+    codes = [c.post("/auth/login", json=guess).status_code for _ in range(11)]
+    assert codes == [401] * 10 + [429], codes
+    print("all checks OK")
 
 asyncio.run(main())
